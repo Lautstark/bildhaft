@@ -1031,6 +1031,11 @@ footer.footer {
   color: var(--text-dim);
 }
 
+/* The folder-access notice (sicherung's FolderAccess) shares the region with
+   the banners and keeps their distance to what follows. Its shape is
+   components.css's `.notice.access`. */
+.banners > .notice { margin-bottom: 14px; }
+
 /* ---------------------------------------------------- where everything lives */
 
 /* A folder drawn the way a file manager draws it. Recognition beats

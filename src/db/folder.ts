@@ -238,6 +238,23 @@ export async function restoreFolder(): Promise<void> {
 }
 
 /**
+ * The shared compartment, brought along once the browser has given bildhaft's
+ * folder back.
+ *
+ * Both hold the same folder under the same permission, so the notice on the
+ * main screen asks for bildhaft's alone. But each keeps its own handle and its
+ * own status, and the Wortschatz's still says `needs-permission` after the
+ * press. That bars its writes: a word settled while the folder was away could
+ * not be delivered, and `pullFromFolder` reads nothing while something is still
+ * owed. `restore()` only asks whether the permission is there, so it needs no
+ * click of its own, and it runs before the pull.
+ */
+export async function followAgain(): Promise<void> {
+  const kind = shared.status.kind;
+  if (kind === 'needs-permission' || kind === 'stale' || kind === 'failed') await shared.restore();
+}
+
+/**
  * Moves a Wortschatz written before it had a compartment of its own.
  *
  * Copied, checked, and only then removed — the order `adopt()` uses, and for

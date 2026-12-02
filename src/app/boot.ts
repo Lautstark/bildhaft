@@ -3,7 +3,10 @@ import { isBlockedByOtherTab, onBlockedChange, takeMigrationNote } from '../db/d
 import {
   bringRecordsUpToDate, createCollection, dataIsNewer, listCollections, loadSettings, pullFromFolder,
 } from '../db/repo.ts';
-import { ablage, adopted, isStore, moveWortschatz, restoreFolder, watchFolder } from '../db/folder.ts';
+import type { Gate } from '@lautstark/sicherung/folder-access';
+import {
+  ablage, adopted, followAgain, isStore, moveWortschatz, restoreFolder, watchFolder,
+} from '../db/folder.ts';
 import { offerRescue } from '../ui/rescue.ts';
 import { resetSymbolResolution } from '../ui/symbols.ts';
 import { arrivingFrom, openNamed, refreshCollections, setActive, whenOpened } from './collections.ts';
@@ -136,21 +139,7 @@ export function boot(say: (message: string) => void): void {
        From here on what is on screen is checked, and planning is allowed. */
     booted();
 
-    if (pulled || all.length === 0) {
-      /* What the folder brought, drawn over what was drawn from the copy. The
-         list is read again rather than patched: the pull replaces the
-         Sammlungen wholesale, so the one that was open may be gone, renamed, or
-         somebody else's newer version of itself. */
-      let after = await listCollections();
-      if (after.length === 0) after = [await createCollection()];
-      after = await bringPrintUpToDate(after);
-      s.collections = after;
-      const now = after.find((c) => c.id === s.activeId)
-        ?? after.find((c) => c.id === loaded.lastCollectionId) ?? after[0]!;
-      s.previousProvider = now.provider ?? loaded.activeProvider;
-      setActive(now.id);
-      void refreshCollections();
-    }
+    if (pulled || all.length === 0) await drawPulled();
 
     /* Where the work already lives in a folder, the dated copies go beside it.
        The store fills `<folder>/bildhaft/` and these are flat files above it, so
@@ -168,17 +157,7 @@ export function boot(say: (message: string) => void): void {
     /* Somebody else's edit, arriving as a file that changed under this browser.
        Only once the folder is the store: a folder mid-adoption changes
        constantly, and all of those changes are ours. */
-    void adopted().then((yes: boolean) => {
-      /* `pulled` says the folder was read just now, so the watch needs no
-         priming read of its own — see `watchFolder`. */
-      if (yes) watchFolder(() => void pullFromFolder().then(() => {
-        /* Another device moved on to a newer bildhaft while this page stayed
-           open: the page stops here and asks to be loaded again. */
-        s.newerData = dataIsNewer();
-        void refreshCollections();
-        if (s.activeId) setActive(s.activeId);
-      }), pulled);
-    });
+    void adopted().then((yes: boolean) => { if (yes) watchOnce(pulled); });
 
     /*
      * What the upgrade did, if it did anything. adr/0001: an upgrade that
@@ -240,4 +219,70 @@ export function boot(say: (message: string) => void): void {
   });
 
   onBlockedChange(() => { s.dbBlocked = isBlockedByOtherTab(); });
+}
+
+/**
+ * What the folder brought, drawn over what was drawn from the copy.
+ *
+ * The list is read again rather than patched: the pull replaces the Sammlungen
+ * wholesale, so the one that was open may be gone, renamed, or somebody else's
+ * newer version of itself. Boot calls this after its pull, and so does the
+ * folder-access notice after the browser has given the folder back.
+ */
+async function drawPulled(): Promise<void> {
+  const settings = s.settings!;
+  let after = await listCollections();
+  if (after.length === 0) after = [await createCollection()];
+  after = await bringPrintUpToDate(after);
+  s.collections = after;
+  const now = after.find((c) => c.id === s.activeId)
+    ?? after.find((c) => c.id === settings.lastCollectionId) ?? after[0]!;
+  s.previousProvider = now.provider ?? settings.activeProvider;
+  setActive(now.id);
+  void refreshCollections();
+}
+
+/**
+ * Somebody else's edit, arriving as a file that changed under this browser.
+ *
+ * Armed once a page has a folder that answered as the store. That is usually at
+ * boot. A folder the browser had let go of answers only after the press on the
+ * notice, and the watch is armed there instead. Never twice: two watches would
+ * read the whole folder twice every five minutes.
+ *
+ * `read` says the folder was read just now, so the watch needs no priming read
+ * of its own. See `watchFolder`.
+ */
+let watching = false;
+function watchOnce(read: boolean): void {
+  if (watching) return;
+  watching = true;
+  watchFolder(() => void pullFromFolder().then(() => {
+    /* Another device moved on to a newer bildhaft while this page stayed
+       open: the page stops here and asks to be loaded again. */
+    s.newerData = dataIsNewer();
+    void refreshCollections();
+    if (s.activeId) setActive(s.activeId);
+  }), read);
+}
+
+/**
+ * The browser said yes on the folder-access notice (`Banners.svelte`).
+ *
+ * Until then the page showed this browser's copy, unchecked, because the boot's
+ * pull found the folder waiting for permission and read nothing. So this is the
+ * second half of the boot, run late: the Wortschatz's compartment follows
+ * bildhaft's back, the folder is read, what it brought is drawn, and the watch
+ * is armed if the boot could not arm it.
+ *
+ * The pictures need nothing here. `boot()` subscribes to bildquelle, and once
+ * METACOM is ready again it tells every symbol to try again.
+ */
+export async function folderBack(granted: readonly Gate[]): Promise<void> {
+  if (!granted.some((gate) => gate.holds === 'data')) return;
+  await followAgain().catch(() => undefined);
+  const pulled = await pullFromFolder().catch(() => false);
+  s.newerData = dataIsNewer();
+  if (pulled) await drawPulled();
+  if (await adopted()) watchOnce(pulled);
 }

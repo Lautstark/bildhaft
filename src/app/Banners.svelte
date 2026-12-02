@@ -20,19 +20,46 @@
    * A banner whose condition still holds is a block that was never re-entered,
    * so its spinner is never restarted — which is what the guard was for.
    */
-  import { metacom, MetacomProvider } from '@lautstark/bildquelle';
+  import { metacom, metacomGate, MetacomProvider } from '@lautstark/bildquelle';
+  import { ablageGate } from '@lautstark/sicherung/folder-access';
+  import FolderAccess from '@lautstark/sicherung/svelte/FolderAccess';
+  import { ablage } from '../db/folder.ts';
   import { sourceStatusLine } from '../ui/symbolSources.ts';
   import { resetSymbolResolution } from '../ui/symbols.ts';
+  import { folderBack } from './boot.ts';
   import { followsDefault, provider, providerId, s } from './state.svelte.ts';
   import { syncing } from './syncing.svelte.ts';
   import { openAppSettings } from './settings.ts';
-  import { t } from '../i18n/index.ts';
+  import { LANG, t } from '../i18n/index.ts';
 
   /* What the source last said about itself. bildquelle tells us when that
      changes; nothing else about it is a rune, so this is the one place the
      subscription has to reach. */
   let status = $state(metacom.status());
   $effect(() => metacom.subscribe(() => { status = metacom.status(); }));
+
+  /*
+   * The folders the browser let go of, said here on the main screen and not
+   * only behind the gear.
+   *
+   * After a reload Chrome may withdraw the permission on both folders bildhaft
+   * reads: the one the library lives in (sicherung's Ablage) and the METACOM
+   * folder (bildquelle). The page then showed this browser's older copy and no
+   * pictures. The notice is sicherung's `FolderAccess`, the same in every
+   * Lautstark programme: one button asks for every waiting folder inside the
+   * one click. What happens after is bildhaft's, and `folderBack` in boot.ts
+   * has it.
+   *
+   * One data gate is enough. The Wortschatz's compartment follows bildhaft's
+   * and holds the same folder under the same permission, and `folderBack`
+   * brings it along.
+   *
+   * The language reloads the page when it changes, so `LANG` is read once.
+   */
+  const pictures = metacomGate(metacom);
+  const gates = [ablageGate(ablage), pictures];
+  /* Read through `status`, which is the rune bildquelle's subscription moves. */
+  let picturesWait = $derived.by(() => { void status; return pictures.waiting() !== null; });
 
   /*
    * Indexing a real METACOM folder walks tens of thousands of files and takes
@@ -89,7 +116,13 @@
    * in grey next to the composer, while every row showed broken symbols and
    * offered nothing to click.
    */
-  let sourceUnusable = $derived(s.sourceSettled && !sourceBusy
+  /* Not while the METACOM folder waits for the browser: the folder notice says
+     that, with the button that asks for it. This used to carry its own
+     „Zugriff bestätigen“ for the same state, and two notices for one folder
+     read as two problems. What is left here is what a press on the notice
+     cannot mend: no folder set up, a folder without pictures, pictures that
+     keep failing to read. */
+  let sourceUnusable = $derived(s.sourceSettled && !sourceBusy && !picturesWait
     && (!provider().isReady() || (providerId() === 'metacom' && s.unreadable >= 3)));
 
   /* The source's own words win: a folder being read is why nothing is being
@@ -141,4 +174,4 @@
   }
 </script>
 
-<div class="banners" role="status">{#if sourceBusy || translating || checking}<div class="banner banner--busy"><span class="spinner"></span><span style="flex:1">{busyMessage}</span></div>{/if}{#if sourceUnusable}<div class="banner" role="alert"><span style="flex:1">{unusableMessage}</span><button class="btn sm primary" type="button" style:display={providerId() === 'metacom' ? '' : 'none'} onclick={() => void regrant()}>{t('ui.confirm_access')}</button><button class="btn sm" type="button" onclick={() => openAppSettings()}>{t('ui.settings')}</button></div>{/if}{#if s.dbBlocked}<div class="banner" role="alert">{t('ui.blocked_by_tab')}</div>{/if}</div>
+<div class="banners" role="status"><FolderAccess id="folderAccess" {gates} restored={folderBack} lang={LANG} />{#if sourceBusy || translating || checking}<div class="banner banner--busy"><span class="spinner"></span><span style="flex:1">{busyMessage}</span></div>{/if}{#if sourceUnusable}<div class="banner" role="alert"><span style="flex:1">{unusableMessage}</span><button class="btn sm primary" type="button" style:display={providerId() === 'metacom' ? '' : 'none'} onclick={() => void regrant()}>{t('ui.confirm_access')}</button><button class="btn sm" type="button" onclick={() => openAppSettings()}>{t('ui.settings')}</button></div>{/if}{#if s.dbBlocked}<div class="banner" role="alert">{t('ui.blocked_by_tab')}</div>{/if}</div>
