@@ -111,3 +111,36 @@ test('nothing is said while every folder works', async ({ page }) => {
   await expect(metacomCard(page).getByRole('radio')).toBeVisible();
   await expect(notice(page)).toHaveCount(0);
 });
+
+/*
+ * 2026-12-05, in the editor: the tab had been open for two days when Chrome let
+ * go of the METACOM folder, with no reload in between. The pictures went and
+ * the notice stayed hidden, because bildquelle only asked the browser at start.
+ * Since bildquelle 2.8.0 the gate looks again whenever the page comes back into
+ * view, and bildhaft mounts the same gate.
+ */
+test('the METACOM folder withdrawn while the page is open: coming back to it shows the notice, and one press brings it back', async ({ page }) => {
+  await start(page);
+  await rememberMetacomFolder(page, 'METACOM_9', ['trinken', 'essen']);
+  await writeFolders(page, { permission: { METACOM_9: 'granted' }, asked: [] });
+  await page.reload();
+  await expect(page.getByLabel('Satz eingeben')).toBeVisible();
+  // Restore has answered with the folder readable, as in the test above.
+  await openSymbolSettings(page);
+  await expect(metacomCard(page).getByRole('radio')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(notice(page)).toHaveCount(0);
+
+  // The browser lets go while nobody is looking, and the page is not reloaded.
+  await page.evaluate(() => { (window as unknown as { stayed: boolean }).stayed = true; });
+  await writeFolders(page, { permission: { METACOM_9: 'prompt' } });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+  await expect(notice(page)).toContainText('„METACOM_9“');
+  await expect(notice(page)).toContainText('fehlen die Bilder');
+
+  await allow(page).click();
+  await expect(notice(page)).toHaveCount(0);
+  expect((await readFolders(page)).asked).toEqual(['METACOM_9']);
+  expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+});
